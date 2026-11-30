@@ -1,7 +1,9 @@
 package org.gospelhymns.jukebox.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -29,14 +33,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.gospelhymns.jukebox.AudioMix
 import org.gospelhymns.jukebox.LyricMode
 import org.gospelhymns.jukebox.MainViewModel
@@ -57,6 +64,8 @@ fun PlayerScreen(
     onOpenSettings: () -> Unit,
 ) {
     var about by rememberSaveable { mutableStateOf(false) }
+    var playerExpanded by rememberSaveable { mutableStateOf(false) }
+    var lyricScale by rememberSaveable { mutableFloatStateOf(2f) }
     BackHandler(enabled = vm.returnToCategory.value) { onBackToCategory() }
     Column(
         modifier = Modifier
@@ -76,10 +85,13 @@ fun PlayerScreen(
                 Text("← ${Zh.backToCategory}：${place?.category ?: ""}")
             }
         }
-        Header(vm, state, onAuthor, onOpenCategory)
-        Transport(vm, state)
-        Text(Zh.lyricsPanel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-        ModeRow(state.lyricMode, vm::setLyricMode)
+        CompactPlayer(vm, state, playerExpanded) { playerExpanded = !playerExpanded }
+        if (playerExpanded) {
+            Header(vm, state, onAuthor, onOpenCategory)
+            NumberField(vm, state)
+        }
+        Text(Zh.lyricsPanel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+        ModeRow(state.lyricMode, lyricScale, vm::setLyricMode, { lyricScale = (lyricScale - 0.25f).coerceIn(1f, 3f) }, { lyricScale = (lyricScale + 0.25f).coerceIn(1f, 3f) })
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -87,7 +99,7 @@ fun PlayerScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 12.dp),
         ) {
-            LyricsBody(state)
+            LyricsBody(state, lyricScale)
             BioBlock(vm, state.hymn, onAuthor)
         }
     }
@@ -166,7 +178,44 @@ private fun CreditLine(label: String, people: List<PersonCredit>, onAuthor: (Str
 }
 
 @Composable
-private fun Transport(vm: MainViewModel, state: PlayerUiState) {
+private fun CompactPlayer(vm: MainViewModel, state: PlayerUiState, expanded: Boolean, onToggle: () -> Unit) {
+    val hymn = state.hymn?.takeIf { it.number == state.number }
+    val title = hymn?.chineseTitle?.ifBlank { null } ?: "第 ${state.number} 首"
+    Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = vm::previous) { Icon(Icons.Filled.SkipPrevious, contentDescription = Zh.prev) }
+        IconButton(onClick = vm::togglePlay, enabled = !state.loading) {
+            Icon(if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (state.isPlaying) Zh.pause else Zh.play)
+        }
+        IconButton(onClick = vm::next) { Icon(Icons.Filled.SkipNext, contentDescription = Zh.next) }
+        IconButton(onClick = onToggle) {
+            Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = if (expanded) Zh.collapsePlayer else Zh.expandPlayer)
+        }
+    }
+    AudioChoice(vm, state)
+    val duration = state.durationMs.coerceAtLeast(0L)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(formatTime(state.positionMs), style = MaterialTheme.typography.bodySmall)
+        Text(formatTime(state.durationMs), style = MaterialTheme.typography.bodySmall)
+    }
+    if (duration > 0L) {
+        Slider(
+            value = state.positionMs.coerceIn(0L, duration).toFloat(),
+            onValueChange = { vm.onSeek(it.toLong()) },
+            onValueChangeFinished = vm::finishSeek,
+            valueRange = 0f..duration.toFloat(),
+        )
+    } else if (state.loading) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+    }
+}
+
+@Composable
+private fun NumberField(vm: MainViewModel, state: PlayerUiState) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -182,61 +231,41 @@ private fun Transport(vm: MainViewModel, state: PlayerUiState) {
         )
         TextButton(onClick = { vm.submitNumber(autoplay = true) }) { Text(Zh.go) }
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = vm::previous) { Icon(Icons.Filled.SkipPrevious, contentDescription = Zh.prev) }
-        IconButton(onClick = vm::togglePlay, enabled = !state.loading) {
-            Icon(if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (state.isPlaying) Zh.pause else Zh.play)
-        }
-        IconButton(onClick = vm::next) { Icon(Icons.Filled.SkipNext, contentDescription = Zh.next) }
-    }
-    val hymn = state.hymn?.takeIf { it.number == state.number }
-    if (hymn != null && (hymn.vocal() != null || hymn.instrumental() != null)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(
-                selected = state.audioMix == AudioMix.Vocal,
-                onClick = { vm.setAudioMix(AudioMix.Vocal) },
-                enabled = hymn.vocal() != null,
-                label = { Text(Zh.vocal) },
-            )
-            FilterChip(
-                selected = state.audioMix == AudioMix.Instrumental,
-                onClick = { vm.setAudioMix(AudioMix.Instrumental) },
-                enabled = hymn.instrumental() != null,
-                label = { Text(Zh.instrumental) },
-            )
-            Text(
-                "${Zh.nowPlaying}：${if (state.audioMix == AudioMix.Vocal && hymn.vocal() != null) Zh.vocal else Zh.instrumental}",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(formatTime(state.positionMs), style = MaterialTheme.typography.bodySmall)
-        Text(formatTime(state.durationMs), style = MaterialTheme.typography.bodySmall)
-    }
-    val duration = state.durationMs.coerceAtLeast(0L)
-    if (duration > 0L) {
-        Slider(
-            value = state.positionMs.coerceIn(0L, duration).toFloat(),
-            onValueChange = { vm.onSeek(it.toLong()) },
-            onValueChangeFinished = vm::finishSeek,
-            valueRange = 0f..duration.toFloat(),
-        )
-    } else if (state.loading) {
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
-    }
 }
 
 @Composable
-private fun ModeRow(mode: LyricMode, onMode: (LyricMode) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun AudioChoice(vm: MainViewModel, state: PlayerUiState) {
+    val hymn = state.hymn?.takeIf { it.number == state.number } ?: return
+    if (hymn.vocal() == null && hymn.instrumental() == null) return
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FilterChip(
+            selected = state.audioMix == AudioMix.Vocal,
+            onClick = { vm.setAudioMix(AudioMix.Vocal) },
+            enabled = hymn.vocal() != null,
+            label = { Text(Zh.vocal) },
+        )
+        FilterChip(
+            selected = state.audioMix == AudioMix.Instrumental,
+            onClick = { vm.setAudioMix(AudioMix.Instrumental) },
+            enabled = hymn.instrumental() != null,
+            label = { Text(Zh.instrumental) },
+        )
+        Text(
+            "${Zh.nowPlaying}：${if (state.audioMix == AudioMix.Vocal && hymn.vocal() != null) Zh.vocal else Zh.instrumental}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModeRow(mode: LyricMode, scale: Float, onMode: (LyricMode) -> Unit, onSmaller: () -> Unit, onLarger: () -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ModeChip(Zh.chinese, mode == LyricMode.Chinese) { onMode(LyricMode.Chinese) }
         ModeChip(Zh.english, mode == LyricMode.English) { onMode(LyricMode.English) }
         ModeChip(Zh.bilingual, mode == LyricMode.Both) { onMode(LyricMode.Both) }
+        TextButton(onClick = onSmaller, enabled = scale > 1f) { Text("A−", style = MaterialTheme.typography.bodyMedium) }
+        TextButton(onClick = onLarger, enabled = scale < 3f) { Text("A+", style = MaterialTheme.typography.titleMedium) }
     }
 }
 
@@ -246,61 +275,93 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun LyricsBody(state: PlayerUiState) {
+private fun lyricTextStyle(scale: Float): TextStyle {
+    val base = MaterialTheme.typography.bodyLarge
+    return base.copy(fontSize = base.fontSize * scale.toDouble(), lineHeight = base.lineHeight * scale.toDouble())
+}
+
+@Composable
+private fun lyricLabelStyle(scale: Float): TextStyle {
+    val base = MaterialTheme.typography.labelLarge
+    return base.copy(fontSize = base.fontSize * scale.toDouble(), lineHeight = base.lineHeight * scale.toDouble())
+}
+
+@Composable
+private fun LyricsBody(state: PlayerUiState, scale: Float) {
+    val style = lyricTextStyle(scale)
+    val labels = lyricLabelStyle(scale)
     val hymn = state.hymn?.takeIf { it.number == state.number }
     if (state.loading && hymn == null) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 24.dp)) {
             CircularProgressIndicator()
-            Text(Zh.loading, modifier = Modifier.padding(start = 12.dp))
+            Text(Zh.loading, modifier = Modifier.padding(start = 12.dp), style = style)
         }
         return
     }
     if (hymn == null) {
-        Text(Zh.loadPrompt, modifier = Modifier.padding(vertical = 12.dp))
+        Text(Zh.loadPrompt, modifier = Modifier.padding(vertical = 12.dp), style = style)
         return
     }
     when (state.lyricMode) {
-        LyricMode.Chinese -> StanzaList(hymn.chineseStanzas, Zh.noChinese)
-        LyricMode.English -> StanzaList(hymn.englishStanzas, Zh.noEnglish)
-        LyricMode.Both -> Bilingual(hymn)
+        LyricMode.Chinese -> StanzaList(hymn.chineseStanzas, Zh.noChinese, style, labels)
+        LyricMode.English -> StanzaList(hymn.englishStanzas, Zh.noEnglish, style, labels)
+        LyricMode.Both -> Bilingual(hymn, style, labels)
     }
 }
 
 @Composable
-private fun Bilingual(hymn: HymnDetail) {
+private fun Bilingual(hymn: HymnDetail, style: TextStyle, labels: TextStyle) {
     val count = maxOf(hymn.chineseStanzas.size, hymn.englishStanzas.size)
     if (count == 0) {
-        Text(Zh.noChinese)
+        Text(Zh.noChinese, style = style)
         return
     }
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Text(Zh.chinese, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
-        Text(Zh.english, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
-    }
-    for (index in 0 until count) {
-        val zh = hymn.chineseStanzas.getOrNull(index)
-        val en = hymn.englishStanzas.getOrNull(index)
-        Text(
-            zh?.label ?: en?.label ?: "",
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(top = 10.dp),
-        )
-        Row(Modifier.fillMaxWidth()) {
-            Text(zh?.lines?.joinToString("\n") ?: Zh.emptySide, modifier = Modifier.weight(1f).padding(end = 8.dp))
-            Text(en?.lines?.joinToString("\n") ?: Zh.emptySide, modifier = Modifier.weight(1f))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stack = maxWidth < 480.dp
+        Column(Modifier.fillMaxWidth()) {
+            if (stack) {
+                for (index in 0 until count) {
+                    val zh = hymn.chineseStanzas.getOrNull(index)
+                    val en = hymn.englishStanzas.getOrNull(index)
+                    Text(zh?.label ?: en?.label ?: "", style = labels, modifier = Modifier.padding(top = 12.dp))
+                    Text(Zh.chinese, color = MaterialTheme.colorScheme.primary, style = labels)
+                    LyricBlock(zh?.lines?.joinToString("\n") ?: Zh.emptySide, style)
+                    Text(Zh.english, color = MaterialTheme.colorScheme.primary, style = labels, modifier = Modifier.padding(top = 4.dp))
+                    LyricBlock(en?.lines?.joinToString("\n") ?: Zh.emptySide, style)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Text(Zh.chinese, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, style = labels)
+                    Text(Zh.english, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, style = labels)
+                }
+                for (index in 0 until count) {
+                    val zh = hymn.chineseStanzas.getOrNull(index)
+                    val en = hymn.englishStanzas.getOrNull(index)
+                    Text(zh?.label ?: en?.label ?: "", style = labels, modifier = Modifier.padding(top = 12.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        LyricBlock(zh?.lines?.joinToString("\n") ?: Zh.emptySide, style, Modifier.weight(1f).padding(end = 12.dp))
+                        LyricBlock(en?.lines?.joinToString("\n") ?: Zh.emptySide, style, Modifier.weight(1f))
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun StanzaList(stanzas: List<Stanza>, empty: String) {
+private fun LyricBlock(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    Text(text, style = style, modifier = modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+}
+
+@Composable
+private fun StanzaList(stanzas: List<Stanza>, empty: String, style: TextStyle, labels: TextStyle) {
     if (stanzas.isEmpty()) {
-        Text(empty, modifier = Modifier.padding(vertical = 8.dp))
+        Text(empty, modifier = Modifier.padding(vertical = 8.dp), style = style)
         return
     }
     stanzas.forEach { stanza ->
-        Text(stanza.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
-        Text(stanza.lines.joinToString("\n"))
+        Text(stanza.label, style = labels, modifier = Modifier.padding(top = 12.dp))
+        LyricBlock(stanza.lines.joinToString("\n"), style)
     }
 }
 
