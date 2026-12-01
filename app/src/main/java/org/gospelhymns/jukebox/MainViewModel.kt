@@ -8,6 +8,7 @@ import androidx.work.WorkManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.gospelhymns.jukebox.data.AudioKeyClient
 import org.gospelhymns.jukebox.data.Catalog
 import org.gospelhymns.jukebox.data.HymnDetail
 import org.gospelhymns.jukebox.data.HymnRepository
@@ -41,6 +42,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val catalog: Catalog = gospel.catalog
     private val repository: HymnRepository = gospel.repository
     private val player: PlayerHolder = gospel.playerHolder
+    private val audioKeys: AudioKeyClient = gospel.audioKeys
 
     var state = androidx.compose.runtime.mutableStateOf(PlayerUiState())
         private set
@@ -48,6 +50,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     private var retriedNumber = -1
+    private var openToken = 0
     var returnToCategory = androidx.compose.runtime.mutableStateOf(false)
         private set
     var highlightNumber = androidx.compose.runtime.mutableStateOf<Int?>(null)
@@ -68,11 +71,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 retriedNumber = number
+                audioKeys.invalidate()
                 val loaded = runCatching { repository.open(number) }.getOrNull()
                 val url = loaded?.detail?.audioUrl
                 if (loaded != null && !url.isNullOrBlank()) {
                     state.value = state.value.copy(hymn = loaded.detail, offline = loaded.fromCache, error = null)
-                    player.play(number, loaded.detail.chineseTitle, url)
+                    startPlayback(number, loaded.detail.chineseTitle, url)
                 } else {
                     state.value = state.value.copy(error = Zh.playFailed)
                 }
@@ -117,7 +121,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             state.value = state.value.copy(error = Zh.invalidNumber)
             return
         }
+        val token = ++openToken
+        val switching = player.player.currentMediaItem?.mediaId != raw.toString()
+        if (autoplay && switching) player.player.pause()
         viewModelScope.launch {
+            if (token != openToken) return@launch
             state.value = state.value.copy(
                 number = raw,
                 numberInput = raw.toString(),
@@ -127,6 +135,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
             try {
                 val loaded = repository.open(raw)
+                if (token != openToken) return@launch
                 state.value = state.value.copy(
                     hymn = loaded.detail,
                     loading = false,
@@ -134,8 +143,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     error = if (loaded.fromCache) Zh.offline else null,
                     audioMix = if (loaded.detail.vocal() != null) AudioMix.Vocal else AudioMix.Instrumental,
                 )
-                if (autoplay) playLoaded(loaded.detail)
+                if (autoplay) playLoaded(loaded.detail, token)
             } catch (_: Exception) {
+                if (token != openToken) return@launch
                 state.value = state.value.copy(loading = false, hymn = null, error = Zh.network)
             }
         }
@@ -174,7 +184,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             player.toggle()
             return
         }
-        playLoaded(hymn)
+        viewModelScope.launch { playLoaded(hymn) }
     }
 
     fun onSeek(positionMs: Long) {
@@ -208,7 +218,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         highlightNumber.value = number
         openCategoryId.value = catalog.place(number)?.categoryId
         returnToCategory.value = true
-        openNumber(number, autoplay = false)
+        openNumber(number, autoplay = true)
     }
 
     fun showCategoryOfCurrentHymn() {
@@ -242,8 +252,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AudioMix.Instrumental -> hymn.instrumental()
         } ?: return
         state.value = state.value.copy(audioMix = mix, error = null)
-        if (state.value.isPlaying) {
-            player.play(hymn.number, hymn.chineseTitle, url)
+        if (state.value.isPlaying || player.player.isPlaying) {
+            viewModelScope.launch { startPlayback(hymn.number, hymn.chineseTitle, url) }
         }
     }
 
@@ -257,7 +267,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun peekFirstLine(number: Int): String? = repository.peek(number)?.firstLyricLine()
 
-    private fun playLoaded(hymn: HymnDetail) {
+    private suspend fun playLoaded(hymn: HymnDetail, token: Int? = null) {
         val mix = state.value.audioMix
         val url = when (mix) {
             AudioMix.Vocal -> hymn.vocal() ?: hymn.instrumental()
@@ -268,6 +278,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         retriedNumber = -1
-        player.play(hymn.number, hymn.chineseTitle, url)
+        startPlayback(hymn.number, hymn.chineseTitle, url, token)
+    }
+
+    private suspend fun startPlayback(number: Int, title: String, url: String, token: Int? = null) {
+        val playable = runCatching { audioKeys.sign(url) }.getOrElse {
+            if (token != null && token != openToken) return
+            state.value = state.value.copy(error = Zh.playFailed)
+            return
+        }
+        if (token != null && token != openToken) return
+        player.play(number, title, playable)
     }
 }

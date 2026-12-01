@@ -55,6 +55,10 @@ class PlayerHolder(context: Context) {
                 .build()
             player.setMediaItem(item)
             player.prepare()
+        } else if (player.playbackState == Player.STATE_ENDED) {
+            player.seekTo(0)
+        } else if (player.playbackState == Player.STATE_IDLE) {
+            player.prepare()
         }
         player.play()
     }

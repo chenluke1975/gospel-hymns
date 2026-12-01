@@ -1,6 +1,7 @@
 package org.gospelhymns.jukebox
 
 import android.app.Application
+import org.gospelhymns.jukebox.data.AudioKeyClient
 import org.gospelhymns.jukebox.data.Catalog
 import org.gospelhymns.jukebox.data.HymnCache
 import org.gospelhymns.jukebox.data.HymnRepository
@@ -17,6 +18,8 @@ class GospelApp : Application() {
         private set
     lateinit var playerHolder: PlayerHolder
         private set
+    lateinit var audioKeys: AudioKeyClient
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -31,6 +34,7 @@ class GospelApp : Application() {
             catalog = catalog,
         )
         playerHolder = PlayerHolder(this)
+        audioKeys = AudioKeyClient()
         LyricSyncWorker.enqueue(this)
     }
 }

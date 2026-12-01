@@ -22,7 +22,7 @@ class MainActivity : ComponentActivity() {
         val screen = intent.getStringExtra("screen")
         val author = intent.getStringExtra("author")
         val query = intent.getStringExtra("query").orEmpty()
-        val autoplay = intent.getBooleanExtra("autoplay", false)
+        val autoplay = intent.getBooleanExtra("autoplay", true)
         setContent {
             HymnTheme {
                 val vm: MainViewModel = viewModel()
