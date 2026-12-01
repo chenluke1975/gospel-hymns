@@ -115,7 +115,7 @@ fun JukeboxApp(
             }
             composable(Routes.Search) {
                 SearchScreen(vm, startQuery) { number ->
-                    vm.openNumber(number, autoplay = false)
+                    vm.openNumber(number, autoplay = true)
                     nav.popBackStack(Routes.Player, inclusive = false)
                 }
             }
@@ -129,7 +129,7 @@ fun JukeboxApp(
                 val encoded = entry.arguments?.getString("name").orEmpty()
                 val name = Uri.decode(encoded)
                 AuthorDetailScreen(vm, name) { number ->
-                    vm.openNumber(number, autoplay = false)
+                    vm.openNumber(number, autoplay = true)
                     nav.popBackStack(Routes.Player, inclusive = false)
                 }
             }

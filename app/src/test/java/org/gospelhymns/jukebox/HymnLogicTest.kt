@@ -1,5 +1,7 @@
 package org.gospelhymns.jukebox
 
+import org.gospelhymns.jukebox.data.audioProof
+import org.gospelhymns.jukebox.data.signedAudioUrl
 import org.gospelhymns.jukebox.data.Catalog
 import org.gospelhymns.jukebox.data.HymnCache
 import org.gospelhymns.jukebox.data.HymnDetail
@@ -19,6 +21,25 @@ import org.junit.Test
 import java.io.File
 
 class HymnLogicTest {
+    @Test
+    fun playbackKeyMatchesTheHymnPageProof() {
+        assertEquals("nidatc", audioProof("1796094195.BSyDRRmgn1NPlWAa"))
+        assertEquals("41c0hw", audioProof("ab"))
+    }
+
+    @Test
+    fun streamUrlCarriesTheCurrentPlaybackKey() {
+        val bare = "https://www.hymnal.net/a/SJLf-cwfub7swgZvy1gOQXVYTsDP1Y3yhQVByHHzYjCicwC8V5zQ78g5_4U?k=tpg000.abc"
+        val signed = signedAudioUrl(bare, "KEY")
+        assertTrue(signed.startsWith(bare))
+        assertTrue(signed.endsWith("&hnak=KEY"))
+        val replaced = signedAudioUrl(signed, "NEXT")
+        assertFalse(replaced.contains("hnak=KEY"))
+        assertTrue(replaced.contains("k=tpg000.abc"))
+        assertTrue(replaced.endsWith("&hnak=NEXT"))
+        assertEquals("https://example.com/file.mp3", signedAudioUrl("https://example.com/file.mp3", "KEY"))
+    }
+
     @Test
     fun parserReadsCreditsLyricsAndAudioWithoutBioLink() {
         val html = resource("sample-ch.html")
