@@ -33,8 +33,8 @@ class GospelApp : Application() {
             cache = HymnCache(File(filesDir, "hymn-cache")),
             catalog = catalog,
         )
-        playerHolder = PlayerHolder(this)
         audioKeys = AudioKeyClient()
+        playerHolder = PlayerHolder(this, audioKeys.httpClient)
         LyricSyncWorker.enqueue(this)
     }
 }

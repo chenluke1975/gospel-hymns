@@ -1,7 +1,9 @@
 package org.gospelhymns.jukebox
 
+import org.gospelhymns.jukebox.data.HymnalDns
 import org.gospelhymns.jukebox.data.audioProof
 import org.gospelhymns.jukebox.data.signedAudioUrl
+import java.net.InetAddress
 import org.gospelhymns.jukebox.data.Catalog
 import org.gospelhymns.jukebox.data.HymnCache
 import org.gospelhymns.jukebox.data.HymnDetail
@@ -21,6 +23,23 @@ import org.junit.Test
 import java.io.File
 
 class HymnLogicTest {
+    @Test
+    fun laterAudioUsesTheAddressThatReceivedTheKey() {
+        val v4 = InetAddress.getByAddress(byteArrayOf(1, 2, 3, 4))
+        val v6 = InetAddress.getByAddress(byteArrayOf(0x20, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
+        val other = InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8))
+        val dns = HymnalDns(object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                return if (hostname == "example.com") listOf(other) else listOf(v6, v4)
+            }
+        })
+        assertEquals(listOf(v6, v4), dns.lookup("www.hymnal.net"))
+        dns.pin(v4)
+        assertEquals(listOf(v4), dns.lookup("www.hymnal.net"))
+        assertEquals(listOf(v4), dns.lookup("WWW.HYMNAL.NET"))
+        assertEquals(listOf(other), dns.lookup("example.com"))
+    }
+
     @Test
     fun playbackKeyMatchesTheHymnPageProof() {
         assertEquals("nidatc", audioProof("1796094195.BSyDRRmgn1NPlWAa"))

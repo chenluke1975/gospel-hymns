@@ -155,9 +155,6 @@ private fun Header(vm: MainViewModel, state: PlayerUiState, onAuthor: (String) -
             Text(Zh.filled, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
         }
     }
-    state.error?.let {
-        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
-    }
 }
 
 @Composable
@@ -209,8 +206,11 @@ private fun CompactPlayer(vm: MainViewModel, state: PlayerUiState, expanded: Boo
             onValueChangeFinished = vm::finishSeek,
             valueRange = 0f..duration.toFloat(),
         )
-    } else if (state.loading) {
+    } else if (state.loading || state.isPlaying) {
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+    }
+    state.error?.let {
+        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
     }
 }
 

@@ -56,7 +56,7 @@ object Zh {
     const val hymns = "首"
     const val back = "返回"
     const val invalidNumber = "請輸入 1 到 780，或附錄 1001 到 1006。"
-    const val playFailed = "無法播放這首的音訊"
+    const val playFailed = "無法從 hymnal.net 播放這首。請再按播放，或改聽伴奏。"
     const val englishTitle = "英文題名"
     const val categoryLabel = "分類"
 }

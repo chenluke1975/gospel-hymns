@@ -49,7 +49,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var lyricSync = androidx.compose.runtime.mutableStateOf(LyricSyncProgress(0, 0, null, false, null))
         private set
 
-    private var retriedNumber = -1
+    private var streamRetry = 0
     private var openToken = 0
     var returnToCategory = androidx.compose.runtime.mutableStateOf(false)
         private set
@@ -63,24 +63,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
-        player.onError = { code ->
-            viewModelScope.launch {
-                val number = state.value.number
-                if (retriedNumber == number) {
-                    state.value = state.value.copy(error = "${Zh.playFailed}（$code）")
-                    return@launch
-                }
-                retriedNumber = number
-                audioKeys.invalidate()
-                val loaded = runCatching { repository.open(number) }.getOrNull()
-                val url = loaded?.detail?.audioUrl
-                if (loaded != null && !url.isNullOrBlank()) {
-                    state.value = state.value.copy(hymn = loaded.detail, offline = loaded.fromCache, error = null)
-                    startPlayback(number, loaded.detail.chineseTitle, url)
-                } else {
-                    state.value = state.value.copy(error = Zh.playFailed)
-                }
-            }
+        player.onError = {
+            viewModelScope.launch { recoverPlayback() }
         }
         refreshLyricSync()
         viewModelScope.launch {
@@ -102,13 +86,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             while (isActive) {
-                val snapshot = state.value
-                if (!snapshot.seeking) {
-                    val duration = player.player.duration
-                    state.value = snapshot.copy(
-                        positionMs = player.player.currentPosition.coerceAtLeast(0L),
+                val duration = player.player.duration
+                val position = player.player.currentPosition.coerceAtLeast(0L)
+                val playing = player.isActive()
+                val current = state.value
+                if (!current.seeking) {
+                    state.value = current.copy(
+                        positionMs = position,
                         durationMs = if (duration > 0) duration else 0L,
-                        isPlaying = player.player.isPlaying,
+                        isPlaying = playing,
                     )
                 }
                 delay(250)
@@ -171,7 +157,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun step(delta: Int) {
         val target = catalog.step(state.value.number, delta)
         if (target == state.value.number) return
-        openNumber(target, autoplay = state.value.isPlaying || player.player.isPlaying)
+        openNumber(target, autoplay = state.value.isPlaying || player.isActive())
     }
 
     fun togglePlay() {
@@ -180,7 +166,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             submitNumber(autoplay = true)
             return
         }
-        if (player.player.isPlaying) {
+        if (player.isActive()) {
             player.toggle()
             return
         }
@@ -252,7 +238,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AudioMix.Instrumental -> hymn.instrumental()
         } ?: return
         state.value = state.value.copy(audioMix = mix, error = null)
-        if (state.value.isPlaying || player.player.isPlaying) {
+        if (state.value.isPlaying || player.isActive()) {
             viewModelScope.launch { startPlayback(hymn.number, hymn.chineseTitle, url) }
         }
     }
@@ -277,14 +263,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             state.value = state.value.copy(error = Zh.noAudio)
             return
         }
-        retriedNumber = -1
+        streamRetry = 0
         startPlayback(hymn.number, hymn.chineseTitle, url, token)
+    }
+
+    private suspend fun recoverPlayback(token: Int? = null) {
+        if (token != null && token != openToken) return
+        val number = state.value.number
+        val hymn = state.value.hymn?.takeIf { it.number == number }
+        if (streamRetry == 0 && hymn != null) {
+            streamRetry = 1
+            audioKeys.invalidate()
+            val url = urlFor(hymn, state.value.audioMix)
+            if (!url.isNullOrBlank()) {
+                state.value = state.value.copy(error = null)
+                startPlayback(number, hymn.chineseTitle, url, token)
+                return
+            }
+        }
+        val instrumental = hymn?.instrumental()
+        if (streamRetry < 2 && hymn != null && state.value.audioMix == AudioMix.Vocal && !instrumental.isNullOrBlank()) {
+            streamRetry = 2
+            state.value = state.value.copy(audioMix = AudioMix.Instrumental, error = null)
+            startPlayback(number, hymn.chineseTitle, instrumental, token)
+            return
+        }
+        state.value = state.value.copy(error = Zh.playFailed)
+    }
+
+    private fun urlFor(hymn: HymnDetail, mix: AudioMix): String? = when (mix) {
+        AudioMix.Vocal -> hymn.vocal() ?: hymn.instrumental()
+        AudioMix.Instrumental -> hymn.instrumental() ?: hymn.vocal()
     }
 
     private suspend fun startPlayback(number: Int, title: String, url: String, token: Int? = null) {
         val playable = runCatching { audioKeys.sign(url) }.getOrElse {
             if (token != null && token != openToken) return
-            state.value = state.value.copy(error = Zh.playFailed)
+            recoverPlayback(token)
             return
         }
         if (token != null && token != openToken) return

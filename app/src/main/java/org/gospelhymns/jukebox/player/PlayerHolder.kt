@@ -7,20 +7,20 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import okhttp3.OkHttpClient
 import org.gospelhymns.jukebox.data.BROWSER_UA
 
-class PlayerHolder(context: Context) {
+class PlayerHolder(context: Context, httpClient: OkHttpClient) {
     val player: ExoPlayer
     var onError: ((String) -> Unit)? = null
 
     init {
-        val http = DefaultHttpDataSource.Factory()
+        val http = OkHttpDataSource.Factory(httpClient)
             .setUserAgent(BROWSER_UA)
             .setDefaultRequestProperties(mapOf("Referer" to "https://www.hymnal.net/"))
-            .setAllowCrossProtocolRedirects(true)
         player = ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(http))
             .build()
@@ -63,9 +63,13 @@ class PlayerHolder(context: Context) {
         player.play()
     }
 
+    fun isActive(): Boolean {
+        return player.isPlaying ||
+            (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+    }
+
     fun toggle() {
-        if (player.playbackState == Player.STATE_IDLE) return
-        if (player.isPlaying) player.pause() else player.play()
+        if (isActive()) player.pause() else if (player.playbackState != Player.STATE_IDLE) player.play()
     }
 
     fun seekTo(positionMs: Long) {
