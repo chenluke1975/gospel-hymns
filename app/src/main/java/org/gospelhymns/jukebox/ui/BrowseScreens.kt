@@ -30,6 +30,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import org.gospelhymns.jukebox.MainViewModel
+import org.gospelhymns.jukebox.data.BioStatus
 import org.gospelhymns.jukebox.data.AuthorGroup
 import org.gospelhymns.jukebox.data.searchHymns
 
@@ -87,7 +88,7 @@ fun CategoryScreen(vm: MainViewModel, onOpen: (Int, Int, Int) -> Unit) {
 fun SearchScreen(vm: MainViewModel, initialQuery: String, onOpen: (Int) -> Unit) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     val sync = vm.lyricSync.value
-    val hits = searchHymns(query, vm.catalog, vm.cachedHymns())
+    val hits = searchHymns(query, vm.catalog, vm.cachedHymns(), vm::displayName)
     Column(Modifier.fillMaxSize()) {
         Text(Zh.search, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(16.dp))
         OutlinedTextField(
@@ -121,7 +122,7 @@ fun SearchScreen(vm: MainViewModel, initialQuery: String, onOpen: (Int) -> Unit)
                     if (hit.matchLine != null && hit.matchLine != vm.peekFirstLine(hit.number)) {
                         HighlightedLine(hit.matchLine, query)
                     }
-                    Text(hit.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(vm.displaySearchDetail(hit.detail, hit.number), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 HorizontalDivider()
             }
@@ -209,7 +210,7 @@ fun AuthorListScreen(vm: MainViewModel, onAuthor: (String) -> Unit) {
                     .clickable { onAuthor(group.name) }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Text(group.name, style = MaterialTheme.typography.titleMedium)
+                Text(vm.displayName(group.name), style = MaterialTheme.typography.titleMedium)
                 Text("${group.hymns.size} ${Zh.hymns}", style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider()
@@ -220,15 +221,39 @@ fun AuthorListScreen(vm: MainViewModel, onAuthor: (String) -> Unit) {
 @Composable
 fun AuthorDetailScreen(vm: MainViewModel, name: String, onOpen: (Int) -> Unit) {
     val group: AuthorGroup? = vm.catalog.author(name)
+    val bio = vm.bioText.value
+    LaunchedEffect(name) { vm.prepareAuthor(name) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            Text(name, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp))
+            Text(vm.displayName(name), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp))
             Text(Zh.bio, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
-            Text(vm.catalog.bio(name), modifier = Modifier.padding(16.dp))
+            if (bio.name == name && bio.loading) {
+                Text(Zh.loading, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+            if (bio.name == name && bio.catalogNote.isNotBlank()) {
+                Text(bio.catalogNote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+            }
+            if (bio.name == name && bio.status == BioStatus.Unavailable) {
+                Text(Zh.translationUnavailable, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            }
+            val shown = if (bio.name == name) bio else null
+            val count = maxOf(shown?.english?.size ?: 0, shown?.chinese?.size ?: 0)
+            if (count == 0 && shown?.loading != true) {
+                Text(vm.catalog.bio(name), modifier = Modifier.padding(16.dp))
+            }
+            repeat(count) { index ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text(shown?.chinese?.getOrNull(index).orEmpty(), modifier = Modifier.weight(1f).padding(end = 8.dp))
+                    Text(shown?.english?.getOrNull(index).orEmpty(), modifier = Modifier.weight(1f))
+                }
+            }
+            if (shown != null && shown.english.isNotEmpty() && shown.chinese.isNotEmpty() && shown.status == BioStatus.Ready) {
+                Text(Zh.machineTranslation, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+            }
             Text(
                 if (group == null) Zh.noResults else "${group.hymns.size} ${Zh.hymns}",
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
         items(group?.hymns.orEmpty(), key = { "${it.number}-${it.role}" }) { hymn ->
@@ -244,7 +269,7 @@ fun AuthorDetailScreen(vm: MainViewModel, name: String, onOpen: (Int) -> Unit) {
                 FirstLine(vm.peekFirstLine(hymn.number))
                 Text(hymn.role, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 if (cached != null) {
-                    val other = (cached.lyricists + cached.composers).joinToString("、") { it.name }
+                    val other = (cached.lyricists + cached.composers).joinToString("、") { vm.displayName(it.name) }
                     if (other.isNotBlank()) Text(other, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -273,8 +298,8 @@ private fun HymnLine(vm: MainViewModel, number: Int, listState: LazyListState, o
         )
         FirstLine(vm.peekFirstLine(number))
         if (credit != null) {
-            val lyric = credit.lyricists.joinToString("、") { it.name }.ifBlank { Zh.unknown }
-            val music = credit.composers.joinToString("、") { it.name }.ifBlank { Zh.unknown }
+            val lyric = credit.lyricists.joinToString("、") { vm.displayName(it.name) }.ifBlank { Zh.unknown }
+            val music = credit.composers.joinToString("、") { vm.displayName(it.name) }.ifBlank { Zh.unknown }
             Text("${Zh.lyricist} $lyric · ${Zh.composer} $music", style = MaterialTheme.typography.bodySmall)
         }
     }

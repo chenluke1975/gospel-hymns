@@ -12,6 +12,8 @@ lifecycle = "2.8.7"
 activity = "1.9.3"
 core = "1.15.0"
 work = "2.9.1"
+datastore = "1.1.1"
+mlkit = "17.0.3"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "core" }
@@ -33,6 +35,8 @@ jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 coroutines = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
 junit = { group = "junit", name = "junit", version = "4.13.2" }
+datastore = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
+mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

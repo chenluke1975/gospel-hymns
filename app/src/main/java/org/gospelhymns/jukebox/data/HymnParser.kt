@@ -4,6 +4,8 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
+data class PageBio(val subject: String, val paragraphs: List<String>)
+
 data class ParsedPage(
     val title: String,
     val lyricists: List<PersonCredit>,
@@ -13,6 +15,7 @@ data class ParsedPage(
     val audioUrl: String?,
     val vocalUrl: String?,
     val audioKind: String?,
+    val bios: List<PageBio> = emptyList(),
 )
 
 object HymnParser {
@@ -30,6 +33,7 @@ object HymnParser {
             audioUrl = audio(doc).instrumental,
             vocalUrl = audio(doc).vocal,
             audioKind = audio(doc).kind,
+            bios = bios(doc),
         )
     }
 
@@ -60,6 +64,15 @@ object HymnParser {
             .map { PersonCredit(it) }
             .distinctBy { it.name }
             .toList()
+    }
+
+    private fun bios(doc: Document): List<PageBio> {
+        return doc.select("section.hn-wbio").mapNotNull { section ->
+            val heading = section.selectFirst("h3")?.text()?.clean().orEmpty()
+            val subject = heading.removePrefix("About ").removePrefix("關於").trim()
+            val paragraphs = section.select(".hn-story__text p").map { it.text().clean() }.filter { it.isNotBlank() }
+            if (subject.isBlank() || paragraphs.isEmpty()) null else PageBio(subject, paragraphs)
+        }
     }
 
     private fun stanzas(doc: Document): List<Stanza> {

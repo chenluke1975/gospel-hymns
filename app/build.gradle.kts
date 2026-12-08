@@ -13,8 +13,8 @@ android {
         applicationId = "org.gospelhymns.jukebox"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.3.1"
+        versionCode = 7
+        versionName = "1.4.0"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -49,7 +49,7 @@ android {
     }
 
     base {
-        archivesName.set("gospel-hymns-1.3.1")
+        archivesName.set("gospel-hymns-1.4.0")
     }
 }
 
@@ -71,6 +71,8 @@ dependencies {
     implementation(libs.coroutines)
     implementation(libs.androidx.work)
     implementation(libs.serialization.json)
+    implementation(libs.datastore)
+    implementation(libs.mlkit.translate)
     debugImplementation(libs.androidx.ui.tooling)
     testImplementation(libs.junit)
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

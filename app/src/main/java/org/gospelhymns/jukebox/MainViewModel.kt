@@ -9,8 +9,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.gospelhymns.jukebox.data.AudioKeyClient
+import org.gospelhymns.jukebox.data.AuthorBios
+import org.gospelhymns.jukebox.data.BioStatus
+import org.gospelhymns.jukebox.data.BioTranslator
 import org.gospelhymns.jukebox.data.Catalog
 import org.gospelhymns.jukebox.data.HymnDetail
+import org.gospelhymns.jukebox.data.LibrarySnapshot
+import org.gospelhymns.jukebox.data.LibraryStore
+import org.gospelhymns.jukebox.data.NameDirectory
+import org.gospelhymns.jukebox.data.resolvePreferredMix
+import org.gospelhymns.jukebox.data.splitParagraphs
 import org.gospelhymns.jukebox.data.HymnRepository
 import org.gospelhymns.jukebox.data.LyricSyncProgress
 import org.gospelhymns.jukebox.data.LyricSyncWorker
@@ -20,6 +28,15 @@ import org.gospelhymns.jukebox.ui.Zh
 enum class LyricMode { Chinese, English, Both }
 
 enum class AudioMix { Vocal, Instrumental }
+
+data class AuthorBioUi(
+    val name: String = "",
+    val english: List<String> = emptyList(),
+    val chinese: List<String> = emptyList(),
+    val catalogNote: String = "",
+    val status: BioStatus = BioStatus.Ready,
+    val loading: Boolean = false,
+)
 
 data class PlayerUiState(
     val number: Int = 1,
@@ -35,6 +52,7 @@ data class PlayerUiState(
     val isPlaying: Boolean = false,
     val seeking: Boolean = false,
     val audioMix: AudioMix = AudioMix.Vocal,
+    val mixNote: String? = null,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -43,6 +61,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val repository: HymnRepository = gospel.repository
     private val player: PlayerHolder = gospel.playerHolder
     private val audioKeys: AudioKeyClient = gospel.audioKeys
+    private val names: NameDirectory = gospel.names
+    private val authorBios: AuthorBios = gospel.authorBios
+    private val libraryStore = LibraryStore(app)
+    private val bioTranslator = BioTranslator(app)
+    var library = androidx.compose.runtime.mutableStateOf(LibrarySnapshot())
+        private set
+    var nameRevision = androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    var bioText = androidx.compose.runtime.mutableStateOf(AuthorBioUi())
+        private set
+    var returnToAuthor = androidx.compose.runtime.mutableStateOf<String?>(null)
+        private set
 
     var state = androidx.compose.runtime.mutableStateOf(PlayerUiState())
         private set
@@ -67,6 +97,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { recoverPlayback() }
         }
         refreshLyricSync()
+        viewModelScope.launch {
+            libraryStore.library.collect { library.value = it }
+        }
         viewModelScope.launch {
             WorkManager.getInstance(getApplication()).getWorkInfosForUniqueWorkFlow(LyricSyncWorker.NAME).collect { infos ->
                 val info = infos.firstOrNull()
@@ -103,6 +136,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openNumber(raw: Int, autoplay: Boolean) {
+        returnToAuthor.value = null
         if (!catalog.contains(raw) && raw !in 1..780 && raw !in 1001..1006) {
             state.value = state.value.copy(error = Zh.invalidNumber)
             return
@@ -122,12 +156,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val loaded = repository.open(raw)
                 if (token != openToken) return@launch
+                nameRevision.intValue += 1
+                val choice = resolvePreferredMix(
+                    library.value.mix(),
+                    loaded.detail.vocal() != null,
+                    loaded.detail.instrumental() != null,
+                )
                 state.value = state.value.copy(
                     hymn = loaded.detail,
                     loading = false,
                     offline = loaded.fromCache,
                     error = if (loaded.fromCache) Zh.offline else null,
-                    audioMix = if (loaded.detail.vocal() != null) AudioMix.Vocal else AudioMix.Instrumental,
+                    audioMix = choice.mix,
+                    mixNote = choice.note,
                 )
                 if (autoplay) playLoaded(loaded.detail, token)
             } catch (_: Exception) {
@@ -204,6 +245,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         highlightNumber.value = number
         openCategoryId.value = catalog.place(number)?.categoryId
         returnToCategory.value = true
+        returnToAuthor.value = null
         openNumber(number, autoplay = true)
     }
 
@@ -233,13 +275,101 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setAudioMix(mix: AudioMix) {
         val hymn = state.value.hymn ?: return
+        val choice = resolvePreferredMix(mix, hymn.vocal() != null, hymn.instrumental() != null)
+        if (choice.mix != mix) {
+            state.value = state.value.copy(mixNote = choice.note ?: Zh.noAudio)
+            return
+        }
+        viewModelScope.launch { libraryStore.setPreferred(mix) }
+        state.value = state.value.copy(audioMix = mix, error = null, mixNote = null)
         val url = when (mix) {
             AudioMix.Vocal -> hymn.vocal()
             AudioMix.Instrumental -> hymn.instrumental()
         } ?: return
-        state.value = state.value.copy(audioMix = mix, error = null)
         if (state.value.isPlaying || player.isActive()) {
             viewModelScope.launch { startPlayback(hymn.number, hymn.chineseTitle, url) }
+        }
+    }
+
+    fun displayName(name: String): String {
+        nameRevision.intValue
+        return names.display(name)
+    }
+
+    fun displaySearchDetail(detail: String, number: Int): String {
+        val credit = catalog.credit(number) ?: return detail
+        val people = (credit.lyricists + credit.composers).map { it.name }
+        val parts = detail.split("、").map { it.trim() }.filter { it.isNotBlank() }
+        if (parts.isEmpty() || parts.any { part -> part !in people && !people.any { it.equals(part, true) } }) return detail
+        return parts.joinToString("、") { displayName(it) }
+    }
+
+    fun toggleFavorite(number: Int) {
+        val next = !library.value.isFavorite(number)
+        viewModelScope.launch { libraryStore.setFavorite(number, next) }
+    }
+
+    fun assignTags(number: Int, tagIds: List<String>) {
+        viewModelScope.launch { libraryStore.setHymnTags(number, tagIds) }
+    }
+
+    fun createTag(name: String, onCreated: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            libraryStore.createTag(name)?.let { id -> onCreated(id) }
+        }
+    }
+
+    fun renameTag(id: String, name: String) {
+        viewModelScope.launch { libraryStore.renameTag(id, name) }
+    }
+
+    fun deleteTag(id: String) {
+        viewModelScope.launch { libraryStore.deleteTag(id) }
+    }
+
+    fun openHymnFromAuthor(number: Int, author: String) {
+        openNumber(number, autoplay = true)
+        returnToAuthor.value = author
+        returnToCategory.value = false
+    }
+
+    fun finishReturnToAuthor() {
+        returnToAuthor.value = null
+    }
+
+    fun prepareAuthor(name: String) {
+        viewModelScope.launch {
+            bioText.value = AuthorBioUi(name = name, loading = true)
+            if (authorBios.paragraphs(name).isEmpty()) {
+                val number = catalog.author(name)?.hymns?.firstOrNull()?.number
+                if (number != null) runCatching { repository.open(number) }
+                nameRevision.intValue += 1
+            }
+            if (bioText.value.name != name) return@launch
+            val live = authorBios.paragraphs(name)
+            if (live.isEmpty()) {
+                bioText.value = AuthorBioUi(
+                    name = name,
+                    chinese = splitParagraphs(catalog.bio(name)),
+                    catalogNote = Zh.bioCatalogOnly,
+                    status = BioStatus.Ready,
+                )
+                return@launch
+            }
+            val cached = bioTranslator.cached(live)
+            if (cached != null) {
+                bioText.value = AuthorBioUi(name = name, english = live, chinese = cached, status = BioStatus.Ready)
+                return@launch
+            }
+            bioText.value = AuthorBioUi(name = name, english = live, loading = true)
+            val result = bioTranslator.translate(live)
+            if (bioText.value.name != name) return@launch
+            bioText.value = AuthorBioUi(
+                name = name,
+                english = live,
+                chinese = result.paragraphs,
+                status = result.status,
+            )
         }
     }
 
