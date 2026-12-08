@@ -10,7 +10,7 @@ internal fun resolvePreferredMix(
     hasInstrumental: Boolean,
 ): MixResolution {
     val vocalLabel = "演唱"
-    val pianoLabel = "鉢琴"
+    val pianoLabel = "鋼琴"
     val wantVocal = preferred == AudioMix.Vocal
     val hasWanted = if (wantVocal) hasVocal else hasInstrumental
     if (hasWanted) return MixResolution(preferred, null)

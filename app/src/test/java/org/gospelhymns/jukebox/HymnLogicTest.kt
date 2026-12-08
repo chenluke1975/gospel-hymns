@@ -221,10 +221,10 @@ class HymnLogicTest {
     fun preferredMixFallsBackAndSaysSo() {
         val piano = resolvePreferredMix(AudioMix.Vocal, hasVocal = false, hasInstrumental = true)
         assertEquals(AudioMix.Instrumental, piano.mix)
-        assertEquals("這首沒有演唱，改播鉢琴。", piano.note)
+        assertEquals("這首沒有演唱，改播鋼琴。", piano.note)
         val sung = resolvePreferredMix(AudioMix.Instrumental, hasVocal = true, hasInstrumental = false)
         assertEquals(AudioMix.Vocal, sung.mix)
-        assertEquals("這首沒有鉢琴，改播演唱。", sung.note)
+        assertEquals("這首沒有鋼琴，改播演唱。", sung.note)
         assertEquals(AudioMix.Vocal, resolvePreferredMix(AudioMix.Vocal, hasVocal = true, hasInstrumental = true).mix)
         assertEquals(null, resolvePreferredMix(AudioMix.Vocal, hasVocal = true, hasInstrumental = false).note)
     }

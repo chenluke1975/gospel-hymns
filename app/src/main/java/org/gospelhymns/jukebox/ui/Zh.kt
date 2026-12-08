@@ -46,7 +46,7 @@ object Zh {
     const val lyricPending = "（歌詞尚未下載）"
     const val firstLine = "首句"
     const val vocal = "演唱"
-    const val instrumental = "鉢琴"
+    const val instrumental = "鋼琴"
     const val nowPlaying = "正在播放"
     const val backToCategory = "回到"
     const val settings = "設定"
