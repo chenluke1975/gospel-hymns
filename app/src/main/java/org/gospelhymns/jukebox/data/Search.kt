@@ -1,6 +1,11 @@
 package org.gospelhymns.jukebox.data
 
-fun searchHymns(query: String, catalog: Catalog, cached: List<HymnDetail>): List<SearchHit> {
+fun searchHymns(
+    query: String,
+    catalog: Catalog,
+    cached: List<HymnDetail>,
+    displayName: (String) -> String = { it },
+): List<SearchHit> {
     val q = query.trim()
     if (q.isEmpty()) return emptyList()
     val hits = linkedMapOf<Int, SearchHit>()
@@ -24,7 +29,7 @@ fun searchHymns(query: String, catalog: Catalog, cached: List<HymnDetail>): List
 
     catalog.hymns.values.forEach { hymn ->
         val names = catalog.creditNames(hymn)
-        if (names.any { it.contains(q, ignoreCase = true) }) {
+        if (names.any { it.contains(q, ignoreCase = true) || displayName(it).contains(q, ignoreCase = true) }) {
             add(hymn.number, null, names.distinct().joinToString("、"))
         }
     }

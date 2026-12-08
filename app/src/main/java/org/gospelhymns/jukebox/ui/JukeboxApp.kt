@@ -8,6 +8,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -35,6 +36,7 @@ private object Routes {
     const val Search = "search"
     const val Authors = "authors"
     const val Author = "author/{name}"
+    const val Favorites = "favorites"
     const val Settings = "settings"
     fun author(name: String) = "author/${Uri.encode(name)}"
 }
@@ -62,6 +64,7 @@ fun JukeboxApp(
             "categories" -> nav.navigate(Routes.Categories) { launchSingleTop = true }
             "search" -> nav.navigate(Routes.Search) { launchSingleTop = true }
             "authors" -> nav.navigate(Routes.Authors) { launchSingleTop = true }
+            "favorites" -> nav.navigate(Routes.Favorites) { launchSingleTop = true }
             "author" -> if (!startAuthor.isNullOrBlank()) {
                 nav.navigate(Routes.author(startAuthor)) { launchSingleTop = true }
             }
@@ -87,6 +90,9 @@ fun JukeboxApp(
                 NavItem(Zh.authors, route == Routes.Authors || route == Routes.Author, Icons.Filled.Person) {
                     nav.navigate(Routes.Authors) { launchSingleTop = true }
                 }
+                NavItem(Zh.favorites, route == Routes.Favorites, Icons.Filled.Star) {
+                    nav.navigate(Routes.Favorites) { launchSingleTop = true }
+                }
             }
         },
     ) { padding ->
@@ -99,6 +105,11 @@ fun JukeboxApp(
                     onBackToCategory = {
                         vm.finishReturnToCategory()
                         nav.navigate(Routes.Categories) { launchSingleTop = true }
+                    },
+                    onBackToAuthor = {
+                        val author = vm.returnToAuthor.value
+                        vm.finishReturnToAuthor()
+                        if (!author.isNullOrBlank()) nav.navigate(Routes.author(author))
                     },
                     onOpenCategory = {
                         vm.showCategoryOfCurrentHymn()
@@ -129,6 +140,12 @@ fun JukeboxApp(
                 val encoded = entry.arguments?.getString("name").orEmpty()
                 val name = Uri.decode(encoded)
                 AuthorDetailScreen(vm, name) { number ->
+                    vm.openHymnFromAuthor(number, name)
+                    nav.popBackStack(Routes.Player, inclusive = false)
+                }
+            }
+            composable(Routes.Favorites) {
+                FavoritesScreen(vm) { number ->
                     vm.openNumber(number, autoplay = true)
                     nav.popBackStack(Routes.Player, inclusive = false)
                 }

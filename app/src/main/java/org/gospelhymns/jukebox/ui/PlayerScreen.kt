@@ -20,6 +20,8 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -60,13 +62,16 @@ fun PlayerScreen(
     state: PlayerUiState,
     onAuthor: (String) -> Unit,
     onBackToCategory: () -> Unit,
+    onBackToAuthor: () -> Unit,
     onOpenCategory: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     var about by rememberSaveable { mutableStateOf(false) }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var lyricScale by rememberSaveable { mutableFloatStateOf(2f) }
-    BackHandler(enabled = vm.returnToCategory.value) { onBackToCategory() }
+    var tagging by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = vm.returnToAuthor.value != null) { onBackToAuthor() }
+    BackHandler(enabled = vm.returnToAuthor.value == null && vm.returnToCategory.value) { onBackToCategory() }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -79,13 +84,18 @@ fun PlayerScreen(
                 Icon(Icons.Filled.Info, contentDescription = Zh.about)
             }
         }
-        if (vm.returnToCategory.value) {
+        vm.returnToAuthor.value?.let { author ->
+            TextButton(onClick = onBackToAuthor, contentPadding = PaddingValues(0.dp)) {
+                Text("← ${Zh.backToAuthor}：${vm.displayName(author)}")
+            }
+        }
+        if (vm.returnToCategory.value && vm.returnToAuthor.value == null) {
             val place = vm.catalog.place(state.number)
             TextButton(onClick = onBackToCategory, contentPadding = PaddingValues(0.dp)) {
                 Text("← ${Zh.backToCategory}：${place?.category ?: ""}")
             }
         }
-        CompactPlayer(vm, state, playerExpanded) { playerExpanded = !playerExpanded }
+        CompactPlayer(vm, state, playerExpanded, onToggle = { playerExpanded = !playerExpanded }, onTags = { tagging = true })
         if (playerExpanded) {
             Header(vm, state, onAuthor, onOpenCategory)
             NumberField(vm, state)
@@ -116,6 +126,9 @@ fun PlayerScreen(
             },
             dismissButton = { TextButton(onClick = { about = false }) { Text(Zh.back) } },
         )
+    }
+    if (tagging) {
+        TagEditor(vm, state.number) { tagging = false }
     }
 }
 
@@ -148,8 +161,8 @@ private fun Header(vm: MainViewModel, state: PlayerUiState, onAuthor: (String) -
         }
     }
     if (credits != null) {
-        CreditLine(Zh.lyricist, credits.lyricists, onAuthor)
-        CreditLine(Zh.composer, credits.composers, onAuthor)
+        CreditLine(vm, Zh.lyricist, credits.lyricists, onAuthor)
+        CreditLine(vm, Zh.composer, credits.composers, onAuthor)
         val filled = (credits.lyricists + credits.composers).any { it.source != SOURCE_HYMNAL && it.source != SOURCE_UNKNOWN }
         if (filled) {
             Text(Zh.filled, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
@@ -158,16 +171,16 @@ private fun Header(vm: MainViewModel, state: PlayerUiState, onAuthor: (String) -
 }
 
 @Composable
-private fun CreditLine(label: String, people: List<PersonCredit>, onAuthor: (String) -> Unit) {
+private fun CreditLine(vm: MainViewModel, label: String, people: List<PersonCredit>, onAuthor: (String) -> Unit) {
     if (people.isEmpty()) return
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("$label ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         people.forEachIndexed { index, person ->
             TextButton(
-                onClick = { onAuthor(person.name) },
+                onClick = { onAuthor(vm.catalog.author(person.name)?.name ?: person.name) },
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
             ) {
-                Text(person.label())
+                Text(vm.displayName(person.name) + if (person.years.isNullOrBlank()) "" else "（${person.years}）")
             }
             if (index != people.lastIndex) Text("、")
         }
@@ -175,10 +188,20 @@ private fun CreditLine(label: String, people: List<PersonCredit>, onAuthor: (Str
 }
 
 @Composable
-private fun CompactPlayer(vm: MainViewModel, state: PlayerUiState, expanded: Boolean, onToggle: () -> Unit) {
+private fun CompactPlayer(vm: MainViewModel, state: PlayerUiState, expanded: Boolean, onToggle: () -> Unit, onTags: () -> Unit) {
     val hymn = state.hymn?.takeIf { it.number == state.number }
     val title = hymn?.chineseTitle?.ifBlank { null } ?: "第 ${state.number} 首"
-    Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+    val favorite = vm.library.value.isFavorite(state.number)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, modifier = Modifier.weight(1f))
+        IconButton(onClick = { vm.toggleFavorite(state.number) }) {
+            Icon(
+                if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                contentDescription = Zh.favorites,
+            )
+        }
+        TextButton(onClick = { onTags() }) { Text(Zh.tags) }
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -254,6 +277,9 @@ private fun AudioChoice(vm: MainViewModel, state: PlayerUiState) {
             "${Zh.nowPlaying}：${if (state.audioMix == AudioMix.Vocal && hymn.vocal() != null) Zh.vocal else Zh.instrumental}",
             style = MaterialTheme.typography.bodySmall,
         )
+    }
+    state.mixNote?.let {
+        Text(it, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
     }
 }
 

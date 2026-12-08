@@ -14,8 +14,13 @@ import org.gospelhymns.jukebox.data.PersonCredit
 import org.gospelhymns.jukebox.data.SOURCE_UNKNOWN
 import org.gospelhymns.jukebox.data.Stanza
 import org.gospelhymns.jukebox.data.UNKNOWN_NAME
+import org.gospelhymns.jukebox.data.NameDirectory
+import org.gospelhymns.jukebox.data.hasHan
 import org.gospelhymns.jukebox.data.mergeCredits
+import org.gospelhymns.jukebox.data.resolvePreferredMix
+import org.gospelhymns.jukebox.data.samePerson
 import org.gospelhymns.jukebox.data.searchHymns
+import org.gospelhymns.jukebox.data.splitParagraphs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -198,6 +203,37 @@ class HymnLogicTest {
         val loaded = kotlinx.coroutines.runBlocking { repo.open(3) }
         assertTrue(loaded.fromCache)
         assertEquals("快取詩題", loaded.detail.chineseTitle)
+    }
+
+    @Test
+    fun bilingualNameOnlyWhenThePageHasHanScript() {
+        val dir = NameDirectory(File.createTempFile("names", ".json"))
+        dir.remember("Ira David Sankey", "Ira David Sankey")
+        assertEquals("Ira David Sankey", dir.display("Ira David Sankey"))
+        dir.remember("李常受", "Witness Lee")
+        assertEquals("李常受　Witness Lee", dir.display("Witness Lee"))
+        assertEquals("李常受　Witness Lee", dir.display("李常受"))
+        assertFalse(hasHan("Ira David Sankey"))
+        assertTrue(hasHan("李常受"))
+    }
+
+    @Test
+    fun preferredMixFallsBackAndSaysSo() {
+        val piano = resolvePreferredMix(AudioMix.Vocal, hasVocal = false, hasInstrumental = true)
+        assertEquals(AudioMix.Instrumental, piano.mix)
+        assertEquals("這首沒有演唱，改播鋼琴。", piano.note)
+        val sung = resolvePreferredMix(AudioMix.Instrumental, hasVocal = true, hasInstrumental = false)
+        assertEquals(AudioMix.Vocal, sung.mix)
+        assertEquals("這首沒有鋼琴，改播演唱。", sung.note)
+        assertEquals(AudioMix.Vocal, resolvePreferredMix(AudioMix.Vocal, hasVocal = true, hasInstrumental = true).mix)
+        assertEquals(null, resolvePreferredMix(AudioMix.Vocal, hasVocal = true, hasInstrumental = false).note)
+    }
+
+    @Test
+    fun paragraphsAndPersonMatching() {
+        assertEquals(listOf("甲", "乙"), splitParagraphs("甲\n\n乙"))
+        assertTrue(samePerson("Ira D. Sankey", "Ira David Sankey"))
+        assertFalse(samePerson("John Newton", "John Wesley"))
     }
 
     private fun loadCatalog(): Catalog = Catalog.load(

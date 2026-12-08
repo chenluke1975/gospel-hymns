@@ -27,6 +27,8 @@ class HymnRepository(
     private val api: HymnalApi,
     private val cache: HymnCache,
     private val catalog: Catalog,
+    private val names: NameDirectory? = null,
+    private val authorBios: AuthorBios? = null,
 ) {
     private val gate = Mutex()
 
@@ -99,6 +101,7 @@ class HymnRepository(
             runCatching { HymnParser.parse(api.get(url), url) }.getOrNull()
         }
         val credit = catalog.credit(number)
+        rememberPeople(chinese, english, credit)
         return HymnDetail(
             number = number,
             chineseTitle = chinese.title.ifBlank { "第 $number 首" },
@@ -115,6 +118,43 @@ class HymnRepository(
             fetchedAtEpochMs = System.currentTimeMillis(),
         )
     }
+
+    private fun rememberPeople(chinese: ParsedPage, english: ParsedPage?, credit: HymnCredit?) {
+        fun pair(primary: List<PersonCredit>, secondary: List<PersonCredit>) {
+            val count = maxOf(primary.size, secondary.size)
+            for (index in 0 until count) {
+                val left = primary.getOrNull(index)?.name ?: continue
+                val right = secondary.getOrNull(index)?.name ?: continue
+                names?.remember(left, right)
+            }
+        }
+        if (english != null) {
+            pair(chinese.lyricists, english.lyricists)
+            pair(chinese.composers, english.composers)
+        }
+        val catalogNames = credit?.let { catalog.creditNames(it) }.orEmpty()
+        (chinese.bios + english?.bios.orEmpty()).forEach { bio ->
+            val keys = linkedSetOf(bio.subject.trim())
+            catalogNames.forEach { candidate ->
+                if (samePerson(candidate, bio.subject)) {
+                    keys += candidate
+                    catalog.author(candidate)?.name?.let { keys += it }
+                }
+            }
+            keys.forEach { authorBios?.remember(it, bio.paragraphs) }
+        }
+    }
+}
+
+internal fun samePerson(left: String, right: String): Boolean {
+    val a = left.trim()
+    val b = right.trim()
+    if (a.isEmpty() || b.isEmpty()) return false
+    if (a.equals(b, ignoreCase = true)) return true
+    val ap = a.split(Regex("[\\s.]+")).filter { it.isNotBlank() }
+    val bp = b.split(Regex("[\\s.]+")).filter { it.isNotBlank() }
+    if (ap.size < 2 || bp.size < 2) return false
+    return ap.first().equals(bp.first(), ignoreCase = true) && ap.last().equals(bp.last(), ignoreCase = true)
 }
 
 fun mergeCredits(
