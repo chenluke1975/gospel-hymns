@@ -25,6 +25,7 @@ data class LibrarySnapshot(
     val preferredMix: String = AudioMix.Vocal.name,
     val tags: List<HymnTag> = emptyList(),
     val favorites: List<FavoriteHymn> = emptyList(),
+    val wifiOnly: Boolean = true,
 ) {
     fun mix(): AudioMix = runCatching { AudioMix.valueOf(preferredMix) }.getOrDefault(AudioMix.Vocal)
 
@@ -47,6 +48,8 @@ class LibraryStore(context: Context) {
     }
 
     suspend fun setPreferred(mix: AudioMix) = update { it.copy(preferredMix = mix.name) }
+
+    suspend fun setWifiOnly(wifiOnly: Boolean) = update { it.copy(wifiOnly = wifiOnly) }
 
     suspend fun setFavorite(number: Int, favorite: Boolean) = update { current ->
         if (!favorite) {

@@ -8,6 +8,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
@@ -51,17 +61,23 @@ fun CategoryScreen(vm: MainViewModel, onOpen: (Int, Int, Int) -> Unit) {
                 style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.padding(16.dp),
             )
+            OfflineBanner(vm)
         }
         vm.catalog.categories.forEach { category ->
             item(key = "cat-${category.id}") {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { openId = if (openId == category.id) null else category.id }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Text(category.name, style = MaterialTheme.typography.titleLarge)
-                    Text("${category.hymnCount} ${Zh.hymns}", style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { openId = if (openId == category.id) null else category.id },
+                    ) {
+                        Text(category.name, style = MaterialTheme.typography.titleLarge)
+                        Text("${category.hymnCount} ${Zh.hymns}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    val numbers = category.subcategories.flatMap { it.hymns }
+                    TextButton(onClick = { vm.downloadNumbers(numbers) }, contentPadding = PaddingValues(0.dp)) {
+                        Text(Zh.downloadAll)
+                    }
                 }
                 HorizontalDivider()
             }
@@ -117,7 +133,10 @@ fun SearchScreen(vm: MainViewModel, initialQuery: String, onOpen: (Int) -> Unit)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     val title = hit.title?.takeIf { it.isNotBlank() } ?: vm.catalog.place(hit.number)?.let { "${it.category} · ${it.subcategory}" }
-                    Text("第 ${hit.number} 首${if (title != null) "  $title" else ""}", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("第 ${hit.number} 首${if (title != null) "  $title" else ""}", style = MaterialTheme.typography.titleMedium)
+                        DownloadedMark(vm, hit.number)
+                    }
                     FirstLine(vm.peekFirstLine(hit.number))
                     if (hit.matchLine != null && hit.matchLine != vm.peekFirstLine(hit.number)) {
                         HighlightedLine(hit.matchLine, query)
@@ -150,7 +169,12 @@ private fun LyricDownloadStatus(sync: org.gospelhymns.jukebox.data.LyricSyncProg
 
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+    ) {
         Text(Zh.settings, style = MaterialTheme.typography.headlineMedium)
         Text(Zh.retryLyricsHelp, modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
         Text(
@@ -158,15 +182,62 @@ fun SettingsScreen(vm: MainViewModel) {
             modifier = Modifier.padding(top = 8.dp),
             style = MaterialTheme.typography.bodySmall,
         )
-        androidx.compose.material3.Button(
-            onClick = vm::retryLyricDownload,
-            modifier = Modifier.padding(top = 16.dp),
-        ) { Text(Zh.retryLyrics) }
-        androidx.compose.material3.OutlinedButton(
-            onClick = vm::clearCache,
-            modifier = Modifier.padding(top = 12.dp),
-        ) { Text(Zh.clearCache) }
+        Button(onClick = vm::retryLyricDownload, modifier = Modifier.padding(top = 16.dp)) { Text(Zh.retryLyrics) }
+        OutlinedButton(onClick = vm::clearCache, modifier = Modifier.padding(top = 12.dp)) { Text(Zh.clearCache) }
+        Text(Zh.manage, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 28.dp))
+        Text(Zh.downloadHelp, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        Text(
+            "${Zh.downloadStorage}　${vm.downloadBytesLabel()}",
+            modifier = Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        OfflineBanner(vm)
+        OutlinedButton(onClick = vm::clearDownloads, modifier = Modifier.padding(top = 8.dp)) { Text(Zh.clearDownloads) }
     }
+}
+
+@Composable
+fun OfflineBanner(vm: MainViewModel) {
+    val pack = vm.pack.value
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        WifiOnlySwitch(vm)
+        if (pack.running) {
+            val label = if (pack.waitingWifi) {
+                Zh.downloadPackWifi
+            } else {
+                "${Zh.downloadPackRunning}　${pack.done} / ${pack.total}"
+            }
+            Text(label, style = MaterialTheme.typography.bodySmall)
+            if (pack.total > 0 && !pack.waitingWifi) {
+                LinearProgressIndicator(
+                    progress = { pack.done.toFloat() / pack.total.coerceAtLeast(1) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                )
+            }
+            TextButton(onClick = vm::cancelPack, contentPadding = PaddingValues(0.dp)) { Text(Zh.cancelDownload) }
+        } else if (!pack.note.isNullOrBlank()) {
+            Text(pack.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+        }
+    }
+}
+
+@Composable
+private fun WifiOnlySwitch(vm: MainViewModel) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(Zh.wifiOnly, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = vm.library.value.wifiOnly, onCheckedChange = vm::setWifiOnly)
+    }
+}
+
+@Composable
+fun DownloadedMark(vm: MainViewModel, number: Int) {
+    if (!vm.isOfflineReady(number)) return
+    Icon(
+        Icons.Filled.DownloadDone,
+        contentDescription = Zh.downloaded,
+        modifier = Modifier.padding(start = 6.dp).size(18.dp),
+        tint = MaterialTheme.colorScheme.primary,
+    )
 }
 
 @Composable
@@ -265,7 +336,10 @@ fun AuthorDetailScreen(vm: MainViewModel, name: String, onOpen: (Int) -> Unit) {
             ) {
                 val cached = vm.catalog.credit(hymn.number)
                 val title = vm.peekTitle(hymn.number)
-                Text("第 ${hymn.number} 首${if (title.isNullOrBlank()) "" else "  $title"}", style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("第 ${hymn.number} 首${if (title.isNullOrBlank()) "" else "  $title"}", style = MaterialTheme.typography.titleMedium)
+                    DownloadedMark(vm, hymn.number)
+                }
                 FirstLine(vm.peekFirstLine(hymn.number))
                 Text(hymn.role, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 if (cached != null) {
@@ -292,10 +366,13 @@ private fun HymnLine(vm: MainViewModel, number: Int, listState: LazyListState, o
             }
             .padding(start = 28.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
     ) {
-        Text(
-            "第 $number 首${if (title.isNullOrBlank()) "" else "  $title"}",
-            style = MaterialTheme.typography.bodyLarge,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "第 $number 首${if (title.isNullOrBlank()) "" else "  $title"}",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            DownloadedMark(vm, number)
+        }
         FirstLine(vm.peekFirstLine(number))
         if (credit != null) {
             val lyric = credit.lyricists.joinToString("、") { vm.displayName(it.name) }.ifBlank { Zh.unknown }
