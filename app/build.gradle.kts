@@ -13,8 +13,8 @@ android {
         applicationId = "org.gospelhymns.jukebox"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.4.0"
+        versionCode = 8
+        versionName = "1.5.0"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -49,7 +49,7 @@ android {
     }
 
     base {
-        archivesName.set("gospel-hymns-1.4.0")
+        archivesName.set("gospel-hymns-1.5.0")
     }
 }
 

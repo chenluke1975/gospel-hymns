@@ -2,6 +2,7 @@ package org.gospelhymns.jukebox
 
 import android.app.Application
 import org.gospelhymns.jukebox.data.AudioKeyClient
+import org.gospelhymns.jukebox.data.AudioLibrary
 import org.gospelhymns.jukebox.data.AuthorBios
 import org.gospelhymns.jukebox.data.Catalog
 import org.gospelhymns.jukebox.data.NameDirectory
@@ -21,6 +22,8 @@ class GospelApp : Application() {
     lateinit var playerHolder: PlayerHolder
         private set
     lateinit var audioKeys: AudioKeyClient
+        private set
+    lateinit var audioLibrary: AudioLibrary
         private set
     lateinit var names: NameDirectory
         private set
@@ -45,6 +48,7 @@ class GospelApp : Application() {
             authorBios = authorBios,
         )
         audioKeys = AudioKeyClient()
+        audioLibrary = AudioLibrary(File(filesDir, "audio"), audioKeys)
         playerHolder = PlayerHolder(this, audioKeys.httpClient)
         LyricSyncWorker.enqueue(this)
     }

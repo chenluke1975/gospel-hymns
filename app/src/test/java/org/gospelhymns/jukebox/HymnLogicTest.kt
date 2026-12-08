@@ -14,7 +14,10 @@ import org.gospelhymns.jukebox.data.PersonCredit
 import org.gospelhymns.jukebox.data.SOURCE_UNKNOWN
 import org.gospelhymns.jukebox.data.Stanza
 import org.gospelhymns.jukebox.data.UNKNOWN_NAME
+import org.gospelhymns.jukebox.data.AudioFiles
 import org.gospelhymns.jukebox.data.NameDirectory
+import org.gospelhymns.jukebox.data.formatBytes
+import org.gospelhymns.jukebox.data.isAudioHeader
 import org.gospelhymns.jukebox.data.hasHan
 import org.gospelhymns.jukebox.data.mergeCredits
 import org.gospelhymns.jukebox.data.resolvePreferredMix
@@ -227,6 +230,25 @@ class HymnLogicTest {
         assertEquals("這首沒有鋼琴，改播演唱。", sung.note)
         assertEquals(AudioMix.Vocal, resolvePreferredMix(AudioMix.Vocal, hasVocal = true, hasInstrumental = true).mix)
         assertEquals(null, resolvePreferredMix(AudioMix.Vocal, hasVocal = true, hasInstrumental = false).note)
+    }
+
+    @Test
+    fun savedAudioIsRecognizedAndCanBeCleared() {
+        assertTrue(isAudioHeader(byteArrayOf(0x49, 0x44, 0x33, 0x03)))
+        assertTrue(isAudioHeader(byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00)))
+        assertFalse(isAudioHeader("<!DOCTYPE html>".toByteArray()))
+        val dir = java.nio.file.Files.createTempDirectory("audio").toFile()
+        val files = AudioFiles(dir)
+        assertFalse(files.readyAny(12))
+        val part = files.part(12, AudioMix.Vocal)
+        part.writeBytes(byteArrayOf(0x49, 0x44, 0x33) + ByteArray(AudioFiles.MIN_BYTES.toInt()))
+        assertTrue(files.commitPart(12, AudioMix.Vocal, part))
+        assertTrue(files.ready(12, AudioMix.Vocal)!!.length() >= AudioFiles.MIN_BYTES)
+        assertTrue(files.readyAny(12))
+        assertTrue(files.bytes() >= 8)
+        files.clear()
+        assertEquals(0L, files.bytes())
+        assertEquals("1.0 MB", formatBytes(1024 * 1024))
     }
 
     @Test

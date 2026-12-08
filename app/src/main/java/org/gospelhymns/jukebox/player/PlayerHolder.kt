@@ -7,6 +7,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -21,8 +22,9 @@ class PlayerHolder(context: Context, httpClient: OkHttpClient) {
         val http = OkHttpDataSource.Factory(httpClient)
             .setUserAgent(BROWSER_UA)
             .setDefaultRequestProperties(mapOf("Referer" to "https://www.hymnal.net/"))
+        val sources = DefaultDataSource.Factory(context, http)
         player = ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
             .build()
         player.setAudioAttributes(
             AudioAttributes.Builder()

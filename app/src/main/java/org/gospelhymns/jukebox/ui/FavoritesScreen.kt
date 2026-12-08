@@ -35,7 +35,12 @@ fun FavoritesScreen(vm: MainViewModel, onOpen: (Int) -> Unit) {
     var renameText by remember { mutableStateOf("") }
     val shown = library.favorites.filter { fav -> filter == null || filter in fav.tagIds }
     Column(Modifier.fillMaxSize()) {
-        Text(Zh.favorites, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(16.dp))
+        Text(Zh.favorites, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp))
+        OfflineBanner(vm)
+        TextButton(
+            onClick = { vm.downloadNumbers(shown.map { it.number }) },
+            modifier = Modifier.padding(horizontal = 16.dp),
+        ) { Text(Zh.downloadAll) }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -70,7 +75,10 @@ fun FavoritesScreen(vm: MainViewModel, onOpen: (Int) -> Unit) {
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     val title = vm.peekTitle(fav.number)
-                    Text("第 ${fav.number} 首${if (title.isNullOrBlank()) "" else "  $title"}", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("第 ${fav.number} 首${if (title.isNullOrBlank()) "" else "  $title"}", style = MaterialTheme.typography.titleMedium)
+                        DownloadedMark(vm, fav.number)
+                    }
                     Text(vm.peekFirstLine(fav.number) ?: Zh.lyricPending, style = MaterialTheme.typography.bodySmall)
                     val labels = library.tagsFor(fav.number).joinToString("、") { it.name }
                     if (labels.isNotBlank()) {

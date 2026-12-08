@@ -9,6 +9,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.gospelhymns.jukebox.data.AudioKeyClient
+import org.gospelhymns.jukebox.data.AudioLibrary
+import org.gospelhymns.jukebox.data.formatBytes
 import org.gospelhymns.jukebox.data.AuthorBios
 import org.gospelhymns.jukebox.data.BioStatus
 import org.gospelhymns.jukebox.data.BioTranslator
@@ -22,6 +24,7 @@ import org.gospelhymns.jukebox.data.splitParagraphs
 import org.gospelhymns.jukebox.data.HymnRepository
 import org.gospelhymns.jukebox.data.LyricSyncProgress
 import org.gospelhymns.jukebox.data.LyricSyncWorker
+import org.gospelhymns.jukebox.data.OfflinePackWorker
 import org.gospelhymns.jukebox.player.PlayerHolder
 import org.gospelhymns.jukebox.ui.Zh
 
@@ -36,6 +39,15 @@ data class AuthorBioUi(
     val catalogNote: String = "",
     val status: BioStatus = BioStatus.Ready,
     val loading: Boolean = false,
+)
+
+data class PackProgress(
+    val done: Int = 0,
+    val total: Int = 0,
+    val current: Int? = null,
+    val running: Boolean = false,
+    val waitingWifi: Boolean = false,
+    val note: String? = null,
 )
 
 data class PlayerUiState(
@@ -61,6 +73,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val repository: HymnRepository = gospel.repository
     private val player: PlayerHolder = gospel.playerHolder
     private val audioKeys: AudioKeyClient = gospel.audioKeys
+    private val audioLibrary: AudioLibrary = gospel.audioLibrary
     private val names: NameDirectory = gospel.names
     private val authorBios: AuthorBios = gospel.authorBios
     private val libraryStore = LibraryStore(app)
@@ -78,6 +91,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var lyricSync = androidx.compose.runtime.mutableStateOf(LyricSyncProgress(0, 0, null, false, null))
         private set
+    var pack = androidx.compose.runtime.mutableStateOf(PackProgress())
+        private set
+    var audioRevision = androidx.compose.runtime.mutableIntStateOf(0)
+        private set
 
     private var streamRetry = 0
     private var openToken = 0
@@ -94,9 +111,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         player.onError = {
-            viewModelScope.launch { recoverPlayback() }
+            viewModelScope.launch {
+                val uri = player.player.currentMediaItem?.localConfiguration?.uri
+                if (uri != null && uri.scheme == "file") audioLibrary.deleteUri(uri)
+                recoverPlayback()
+            }
         }
         refreshLyricSync()
+        viewModelScope.launch {
+            audioLibrary.revision.collect { audioRevision.intValue = it }
+        }
         viewModelScope.launch {
             libraryStore.library.collect { library.value = it }
         }
@@ -114,6 +138,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     current = current,
                     running = running,
                     note = if (waiting && saved < total) "等待網路連線後繼續" else null,
+                )
+            }
+        }
+        viewModelScope.launch {
+            WorkManager.getInstance(getApplication()).getWorkInfosForUniqueWorkFlow(OfflinePackWorker.NAME).collect { infos ->
+                val info = infos.firstOrNull()
+                val stateName = info?.state
+                val active = stateName == WorkInfo.State.RUNNING ||
+                    stateName == WorkInfo.State.ENQUEUED ||
+                    stateName == WorkInfo.State.BLOCKED
+                val waiting = library.value.wifiOnly &&
+                    (stateName == WorkInfo.State.ENQUEUED || stateName == WorkInfo.State.BLOCKED)
+                pack.value = PackProgress(
+                    done = info?.progress?.getInt("done", 0) ?: 0,
+                    total = info?.progress?.getInt("total", 0) ?: 0,
+                    current = info?.progress?.getInt("current", -1)?.takeIf { it >= 0 },
+                    running = active,
+                    waitingWifi = waiting,
+                    note = info?.progress?.getString("note")?.takeIf { it.isNotBlank() },
                 )
             }
         }
@@ -287,7 +330,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AudioMix.Instrumental -> hymn.instrumental()
         } ?: return
         if (state.value.isPlaying || player.isActive()) {
-            viewModelScope.launch { startPlayback(hymn.number, hymn.chineseTitle, url) }
+            viewModelScope.launch { startPlayback(hymn, url) }
         }
     }
 
@@ -394,7 +437,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         streamRetry = 0
-        startPlayback(hymn.number, hymn.chineseTitle, url, token)
+        startPlayback(hymn, url, token)
     }
 
     private suspend fun recoverPlayback(token: Int? = null) {
@@ -407,7 +450,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val url = urlFor(hymn, state.value.audioMix)
             if (!url.isNullOrBlank()) {
                 state.value = state.value.copy(error = null)
-                startPlayback(number, hymn.chineseTitle, url, token)
+                startPlayback(hymn, url, token)
                 return
             }
         }
@@ -415,7 +458,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (streamRetry < 2 && hymn != null && state.value.audioMix == AudioMix.Vocal && !instrumental.isNullOrBlank()) {
             streamRetry = 2
             state.value = state.value.copy(audioMix = AudioMix.Instrumental, error = null)
-            startPlayback(number, hymn.chineseTitle, instrumental, token)
+            startPlayback(hymn, instrumental, token)
             return
         }
         state.value = state.value.copy(error = Zh.playFailed)
@@ -426,13 +469,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         AudioMix.Instrumental -> hymn.instrumental() ?: hymn.vocal()
     }
 
-    private suspend fun startPlayback(number: Int, title: String, url: String, token: Int? = null) {
+    private suspend fun startPlayback(hymn: HymnDetail, url: String, token: Int? = null) {
+        val mix = mixOf(hymn, url)
+        val local = audioLibrary.ready(hymn.number, mix)
+        if (local != null) {
+            if (token != null && token != openToken) return
+            player.play(hymn.number, hymn.chineseTitle, local.toURI().toString())
+            viewModelScope.launch { runCatching { audioLibrary.ensure(hymn, mix) } }
+            return
+        }
         val playable = runCatching { audioKeys.sign(url) }.getOrElse {
             if (token != null && token != openToken) return
             recoverPlayback(token)
             return
         }
         if (token != null && token != openToken) return
-        player.play(number, title, playable)
+        player.play(hymn.number, hymn.chineseTitle, playable)
+        viewModelScope.launch { runCatching { audioLibrary.ensure(hymn, mix) } }
+    }
+
+    private fun mixOf(hymn: HymnDetail, url: String): AudioMix {
+        return when {
+            hymn.vocal() == url -> AudioMix.Vocal
+            hymn.instrumental() == url -> AudioMix.Instrumental
+            else -> state.value.audioMix
+        }
+    }
+
+    fun isOfflineReady(number: Int): Boolean {
+        audioRevision.intValue
+        return repository.peek(number) != null && audioLibrary.readyAny(number)
+    }
+
+    fun downloadBytesLabel(): String = formatBytes(audioLibrary.bytes())
+
+    fun setWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch { libraryStore.setWifiOnly(wifiOnly) }
+    }
+
+    fun downloadNumbers(numbers: List<Int>) {
+        val list = numbers.distinct().sorted()
+        if (list.isEmpty()) {
+            state.value = state.value.copy(toast = Zh.nothingToDownload)
+            return
+        }
+        OfflinePackWorker.enqueue(getApplication(), list.toIntArray(), library.value.wifiOnly)
+    }
+
+    fun cancelPack() {
+        WorkManager.getInstance(getApplication()).cancelUniqueWork(OfflinePackWorker.NAME)
+    }
+
+    fun clearDownloads() {
+        audioLibrary.clear()
+        state.value = state.value.copy(toast = Zh.downloadsCleared)
     }
 }
