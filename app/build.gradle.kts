@@ -13,8 +13,8 @@ android {
         applicationId = "org.gospelhymns.jukebox"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.3.0"
+        versionCode = 6
+        versionName = "1.3.1"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -49,7 +49,7 @@ android {
     }
 
     base {
-        archivesName.set("gospel-hymns-1.3.0")
+        archivesName.set("gospel-hymns-1.3.1")
     }
 }
 
@@ -65,6 +65,7 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons)
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.okhttp)
     implementation(libs.okhttp)
     implementation(libs.jsoup)
     implementation(libs.coroutines)

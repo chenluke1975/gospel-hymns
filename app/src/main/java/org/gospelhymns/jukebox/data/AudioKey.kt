@@ -8,10 +8,16 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
+import okhttp3.Dns
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 private val AUDIO_PATH = Regex(
@@ -52,16 +58,36 @@ internal fun signedAudioUrl(url: String, key: String?): String {
 }
 
 /**
- * Asks hymnal.net for the short-lived playback key its own page attaches to
- * a stream. The audio file is not stored.
+ * Later hymnal.net calls stay on the address that was issued the playback key.
+ * The site rejects the stream when the player leaves from a different address.
  */
-class AudioKeyClient(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build(),
+internal class HymnalDns(
+    private val system: Dns = Dns.SYSTEM,
+) : Dns {
+    @Volatile var pinned: InetAddress? = null
+        private set
+
+    override fun lookup(hostname: String): List<InetAddress> {
+        if (!hostname.equals(HYMNAL_HOST, ignoreCase = true)) return system.lookup(hostname)
+        pinned?.let { return listOf(it) }
+        return system.lookup(hostname)
+    }
+
+    fun pin(address: InetAddress) {
+        if (pinned == null) pinned = address
+    }
+}
+
+/**
+ * Asks hymnal.net for the short-lived playback key its own page attaches to
+ * a stream. The audio file is not stored. [httpClient] is the client the
+ * player must use, so the audio request leaves from the same address.
+ */
+class AudioKeyClient internal constructor(
+    dns: HymnalDns = HymnalDns(),
+    val httpClient: OkHttpClient = hymnalClient(dns),
 ) {
+    private val client = httpClient
     private val json = Json { ignoreUnknownKeys = true }
     private var clientCode: String? = null
     private var listener: String? = null
@@ -91,9 +117,16 @@ class AudioKeyClient(
     }
 
     private fun fetchToken(): String {
+        repeat(3) {
+            handshake()?.let { return it }
+        }
+        error("hymnal.net 沒有核發播放授權")
+    }
+
+    /** The challenge answer is only valid on the connection that issued it. */
+    private fun handshake(): String? {
         var proof = clientCode?.let { "$it~${audioProof(it)}" } ?: "-"
-        var attempt = 0
-        while (attempt < 2) {
+        repeat(2) { attempt ->
             val body = post(proof)
             body.string("c")?.let { clientCode = it }
             body.string("l")?.let { listener = it }
@@ -110,12 +143,11 @@ class AudioKeyClient(
             val code = clientCode
             if (mode == "need" && !code.isNullOrBlank() && attempt == 0) {
                 proof = "$code~${audioProof(code)}"
-                attempt++
             } else {
-                attempt = 2
+                return null
             }
         }
-        error("hymnal.net 沒有核發播放授權")
+        return null
     }
 
     private fun post(proof: String): JsonObject {
@@ -143,3 +175,26 @@ class AudioKeyClient(
 
     private fun JsonObject.long(name: String) = this[name]?.jsonPrimitive?.longOrNull ?: 0L
 }
+
+private const val HYMNAL_HOST = "www.hymnal.net"
+
+private fun hymnalClient(dns: HymnalDns): OkHttpClient = OkHttpClient.Builder()
+    .dns(dns)
+    .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+    .connectTimeout(20, TimeUnit.SECONDS)
+    .readTimeout(30, TimeUnit.SECONDS)
+    .eventListenerFactory {
+        object : EventListener() {
+            override fun connectEnd(
+                call: Call,
+                inetSocketAddress: InetSocketAddress,
+                proxy: Proxy,
+                protocol: Protocol?,
+            ) {
+                if (call.request().url.host.equals(HYMNAL_HOST, ignoreCase = true)) {
+                    dns.pin(inetSocketAddress.address)
+                }
+            }
+        }
+    }
+    .build()
